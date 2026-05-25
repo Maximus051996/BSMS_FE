@@ -1,5 +1,13 @@
-<svg width="120" height="120" viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <circle cx="60" cy="60" r="56" stroke="#2D8CFF" stroke-width="8" fill="#F4F8FF"/>
-  <text x="50%" y="50%" text-anchor="middle" fill="#2D8CFF" font-size="40" font-family="Arial, Helvetica, sans-serif" dy=".35em" font-weight="bold">B</text>
-  <text x="50%" y="75%" text-anchor="middle" fill="#2D8CFF" font-size="22" font-family="Arial, Helvetica, sans-serif" dy=".35em" font-weight="bold">SMS</text>
+<svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <path d="M16 3L4 9.5V22.5L16 29L28 22.5V9.5L16 3Z" fill="url(#logo-grad-bg)" stroke="#e8a830" stroke-width="2" stroke-linejoin="round" />
+  <path d="M16 3V16L4 9.5" stroke="#e8a830" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" />
+  <path d="M16 16L28 9.5" stroke="#e8a830" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" />
+  <path d="M16 16V29" stroke="#e8a830" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" />
+  <path d="M9 7L16 10.5L23 7" stroke="#ffffff" stroke-width="1.2" stroke-linecap="round" opacity="0.7" />
+  <defs>
+    <linearGradient id="logo-grad-bg" x1="16" y1="3" x2="16" y2="29" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#f0b840" stop-opacity="0.25" />
+      <stop stop-color="#c08518" stop-opacity="0.85" />
+    </linearGradient>
+  </defs>
 </svg>

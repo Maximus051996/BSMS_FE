@@ -1,0 +1,204 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240">
+  <defs>
+    <!-- Deep maroon background gradient -->
+    <radialGradient id="bgGrad" cx="50%" cy="42%" r="62%">
+      <stop offset="0%" stop-color="#7a1018"/>
+      <stop offset="55%" stop-color="#4a060c"/>
+      <stop offset="100%" stop-color="#1c0205"/>
+    </radialGradient>
+
+    <!-- Premium gold gradient -->
+    <linearGradient id="gold" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fff2b8"/>
+      <stop offset="20%" stop-color="#ffd966"/>
+      <stop offset="50%" stop-color="#e8a830"/>
+      <stop offset="80%" stop-color="#b27a12"/>
+      <stop offset="100%" stop-color="#7a4f04"/>
+    </linearGradient>
+
+    <linearGradient id="goldShine" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fff8d8"/>
+      <stop offset="50%" stop-color="#f0b840"/>
+      <stop offset="100%" stop-color="#a06c08"/>
+    </linearGradient>
+
+    <linearGradient id="goldDark" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#c08518"/>
+      <stop offset="100%" stop-color="#5a3608"/>
+    </linearGradient>
+
+    <!-- Outer glow -->
+    <filter id="softGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="2" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <!-- Subtle inner shadow -->
+    <filter id="innerShadow">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="2"/>
+      <feOffset dx="0" dy="1" result="offset"/>
+      <feFlood flood-color="#000" flood-opacity="0.4"/>
+      <feComposite in2="offset" operator="in"/>
+      <feComposite in2="SourceGraphic" operator="over"/>
+    </filter>
+  </defs>
+
+  <!-- Outer ring with gold gradient -->
+  <circle cx="120" cy="120" r="115" fill="none" stroke="url(#gold)" stroke-width="2.5"/>
+
+  <!-- Main background circle -->
+  <circle cx="120" cy="120" r="108" fill="url(#bgGrad)" stroke="url(#goldDark)" stroke-width="1"/>
+
+  <!-- Inner decorative ring -->
+  <circle cx="120" cy="120" r="100" fill="none" stroke="url(#gold)" stroke-width="1" opacity="0.55"/>
+  <circle cx="120" cy="120" r="96" fill="none" stroke="url(#gold)" stroke-width="0.6" opacity="0.35" stroke-dasharray="1.5 2"/>
+
+  <!-- Decorative star points around the rim -->
+  <g fill="url(#gold)" opacity="0.85">
+    <circle cx="120" cy="14" r="2.2"/>
+    <circle cx="120" cy="226" r="2.2"/>
+    <circle cx="14" cy="120" r="2.2"/>
+    <circle cx="226" cy="120" r="2.2"/>
+    <circle cx="46" cy="46" r="1.4"/>
+    <circle cx="194" cy="46" r="1.4"/>
+    <circle cx="46" cy="194" r="1.4"/>
+    <circle cx="194" cy="194" r="1.4"/>
+  </g>
+
+  <!-- ===== TRISHUL (left side) ===== -->
+  <g filter="url(#softGlow)">
+    <!-- Shaft -->
+    <rect x="48" y="106" width="4" height="60" rx="1" fill="url(#gold)"/>
+    <!-- Decorative band on shaft -->
+    <rect x="46" y="135" width="8" height="3.5" rx="0.5" fill="url(#goldShine)"/>
+    <rect x="46" y="148" width="8" height="2.5" rx="0.5" fill="url(#goldShine)" opacity="0.8"/>
+    <!-- Three prongs (trident head) -->
+    <path d="M50 108 L50 76 L46 70 L44 76 L44 108 Z" fill="url(#goldShine)"/>
+    <path d="M40 108 Q38 92 32 80 Q34 96 38 108 Z" fill="url(#gold)"/>
+    <path d="M60 108 Q62 92 68 80 Q66 96 62 108 Z" fill="url(#gold)"/>
+    <!-- Prong tips highlight -->
+    <circle cx="46" cy="71" r="1.5" fill="#fff2b8"/>
+    <circle cx="32" cy="80" r="1" fill="#fff2b8" opacity="0.8"/>
+    <circle cx="68" cy="80" r="1" fill="#fff2b8" opacity="0.8"/>
+  </g>
+
+  <!-- ===== HALO CRESCENT (right side) ===== -->
+  <g opacity="0.85">
+    <path d="M196 60 Q224 110 196 180"
+          fill="none" stroke="url(#gold)" stroke-width="3" stroke-linecap="round"/>
+    <path d="M192 70 Q216 110 192 170"
+          fill="none" stroke="url(#goldShine)" stroke-width="1" stroke-linecap="round" opacity="0.7"/>
+  </g>
+
+  <!-- ===== CROWN ===== -->
+  <g filter="url(#softGlow)">
+    <!-- Crown base -->
+    <path d="M82 78
+             Q82 60 100 56
+             L120 50
+             L140 56
+             Q158 60 158 78
+             Z"
+          fill="url(#goldShine)" stroke="url(#goldDark)" stroke-width="0.8"/>
+    <!-- Crown jewel center -->
+    <path d="M120 38 L126 56 L114 56 Z" fill="url(#goldShine)"/>
+    <circle cx="120" cy="50" r="3.5" fill="#c81d2a" stroke="url(#gold)" stroke-width="0.8"/>
+    <!-- Side jewels -->
+    <circle cx="100" cy="62" r="2" fill="#c81d2a"/>
+    <circle cx="140" cy="62" r="2" fill="#c81d2a"/>
+    <!-- Filigree under crown -->
+    <path d="M86 78 Q120 86 154 78" fill="none" stroke="url(#goldDark)" stroke-width="1.2"/>
+    <path d="M90 82 Q120 89 150 82" fill="none" stroke="url(#gold)" stroke-width="0.6" opacity="0.7"/>
+  </g>
+
+  <!-- ===== FACE OUTLINE ===== -->
+  <ellipse cx="120" cy="115" rx="26" ry="32"
+           fill="none" stroke="url(#gold)" stroke-width="1.8"/>
+  <ellipse cx="120" cy="115" rx="22" ry="28"
+           fill="none" stroke="url(#goldDark)" stroke-width="0.5" opacity="0.5"/>
+
+  <!-- ===== HAIR CASCADING ===== -->
+  <g fill="url(#gold)" opacity="0.9">
+    <path d="M86 92 Q70 130 80 174 Q78 160 80 148 Q78 130 88 108 Z"/>
+    <path d="M154 92 Q170 130 160 174 Q162 160 160 148 Q162 130 152 108 Z"/>
+    <!-- Hair detail strands -->
+    <path d="M90 105 Q82 135 86 165" stroke="url(#goldDark)" stroke-width="0.8" fill="none"/>
+    <path d="M150 105 Q158 135 154 165" stroke="url(#goldDark)" stroke-width="0.8" fill="none"/>
+  </g>
+
+  <!-- ===== EYEBROWS (graceful arches) ===== -->
+  <g stroke="url(#gold)" stroke-width="1.4" fill="none" stroke-linecap="round">
+    <path d="M104 102 Q110 99 116 102"/>
+    <path d="M124 102 Q130 99 136 102"/>
+  </g>
+
+  <!-- ===== EYES (closed, serene meditation) ===== -->
+  <g stroke="url(#gold)" stroke-width="1.4" fill="none" stroke-linecap="round">
+    <path d="M104 110 Q110 113 116 110"/>
+    <path d="M124 110 Q130 113 136 110"/>
+    <!-- Eyelash hint -->
+    <path d="M105 110 L104 112" stroke-width="0.8"/>
+    <path d="M115 110 L116 112" stroke-width="0.8"/>
+    <path d="M125 110 L124 112" stroke-width="0.8"/>
+    <path d="M135 110 L136 112" stroke-width="0.8"/>
+  </g>
+
+  <!-- ===== BINDI (forehead jewel) ===== -->
+  <g>
+    <circle cx="120" cy="94" r="2.6" fill="#c81d2a" stroke="url(#gold)" stroke-width="0.6"/>
+    <circle cx="120" cy="93" r="1" fill="#fff2b8"/>
+    <!-- Tilak line -->
+    <path d="M118 96 L118 102 L120 105 L122 102 L122 96 Z" fill="url(#gold)" opacity="0.85"/>
+  </g>
+
+  <!-- ===== NOSE ===== -->
+  <path d="M120 116 Q118 122 119 126 Q120 128 121 126 Q122 122 120 116"
+        fill="url(#gold)" opacity="0.7"/>
+
+  <!-- ===== LIPS ===== -->
+  <g>
+    <path d="M111 132 Q120 137 129 132 Q120 134 111 132 Z" fill="url(#goldShine)"/>
+    <path d="M114 134 Q120 136 126 134" fill="none" stroke="url(#goldDark)" stroke-width="0.5"/>
+  </g>
+
+  <!-- ===== EARRINGS ===== -->
+  <g filter="url(#softGlow)">
+    <!-- Left -->
+    <ellipse cx="92" cy="120" rx="2" ry="2.5" fill="url(#goldShine)"/>
+    <path d="M89 124 L95 124 L92 138 Z" fill="url(#gold)" stroke="url(#goldDark)" stroke-width="0.4"/>
+    <circle cx="92" cy="138" r="1.2" fill="url(#goldShine)"/>
+    <!-- Right -->
+    <ellipse cx="148" cy="120" rx="2" ry="2.5" fill="url(#goldShine)"/>
+    <path d="M145 124 L151 124 L148 138 Z" fill="url(#gold)" stroke="url(#goldDark)" stroke-width="0.4"/>
+    <circle cx="148" cy="138" r="1.2" fill="url(#goldShine)"/>
+  </g>
+
+  <!-- ===== NECKLACE ===== -->
+  <g filter="url(#softGlow)">
+    <!-- Inner choker -->
+    <path d="M98 152 Q120 162 142 152"
+          fill="none" stroke="url(#gold)" stroke-width="1.6"/>
+    <!-- Outer larger necklace -->
+    <path d="M92 158 Q120 175 148 158"
+          fill="none" stroke="url(#goldShine)" stroke-width="1"/>
+    <!-- Pendant -->
+    <path d="M118 168 L120 178 L122 168 Z" fill="url(#goldShine)"/>
+    <circle cx="120" cy="168" r="2.2" fill="#c81d2a" stroke="url(#gold)" stroke-width="0.5"/>
+    <!-- Beads on necklace -->
+    <circle cx="106" cy="158" r="1.3" fill="url(#goldShine)"/>
+    <circle cx="134" cy="158" r="1.3" fill="url(#goldShine)"/>
+    <circle cx="98" cy="156" r="0.9" fill="url(#gold)"/>
+    <circle cx="142" cy="156" r="0.9" fill="url(#gold)"/>
+  </g>
+
+  <!-- ===== DECORATIVE LOTUS BASE ===== -->
+  <g opacity="0.7">
+    <path d="M104 196 Q120 188 136 196 Q126 200 120 198 Q114 200 104 196 Z"
+          fill="url(#gold)"/>
+    <path d="M114 198 Q120 192 126 198"
+          fill="none" stroke="url(#goldShine)" stroke-width="0.8"/>
+  </g>
+</svg>

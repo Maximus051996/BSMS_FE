@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useAuth } from '../hooks/useAuth';
 import { loginSchema, type LoginFormData } from '../utils/validation';
-import { LogIn, Mail, Lock, Eye, EyeOff } from 'lucide-react';
+import { Eye, EyeOff } from 'lucide-react';
+import Loader from '../components/Loader';
 import '../styles/auth.css';
 
 const Login: React.FC = () => {
@@ -12,7 +13,10 @@ const Login: React.FC = () => {
   const { login } = useAuth();
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [showLoader, setShowLoader] = useState(false);
+  const [loaderMessage, setLoaderMessage] = useState('Signing you in');
   const [showPassword, setShowPassword] = useState(false);
+  const [keepSignedIn, setKeepSignedIn] = useState(false);
 
   const {
     register,
@@ -23,45 +27,55 @@ const Login: React.FC = () => {
   });
 
   const onSubmit = async (data: LoginFormData) => {
-    setIsLoading(true);
     setError('');
+    setIsLoading(true);
+    setLoaderMessage('Signing you in');
+    setShowLoader(true);
+
     try {
       await login(data.email, data.password);
-      navigate('/dashboard');
+      // Login succeeded - update message and navigate
+      setLoaderMessage('Welcome back! Loading dashboard');
+      setTimeout(() => {
+        navigate('/categories');
+      }, 1200);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Login failed. Please try again.');
-    } finally {
+      // Login failed - hide loader, show error
+      setShowLoader(false);
       setIsLoading(false);
+      setError(err instanceof Error ? err.message : 'Login failed. Please try again.');
     }
   };
 
+  // Render loader as a full-screen overlay when active
+  if (showLoader) {
+    return <Loader message={loaderMessage} />;
+  }
+
   return (
     <div className="auth-container">
-      <div className="auth-background">
-        <div className="gradient-1"></div>
-        <div className="gradient-2"></div>
-      </div>
+      {/* Dark overlay background */}
+      <div className="auth-background"></div>
 
-      <div className="auth-card login-card">
+      <div className="auth-card">
+        {/* Header - Logo */}
         <div className="auth-header">
-          <div className="logo-circle">
-            <LogIn size={32} />
+          <div className="logo-container">
+            <img src="/inventory-logo.png" alt="Stock & Billing Logo" className="app-logo" />
+            <h2 className="app-brand-name">STOCK & BILLING SYSTEM</h2>
           </div>
-          <h1>Welcome to BSMS</h1>
-          <p>Sign in to your account</p>
         </div>
 
         {error && <div className="error-message">{error}</div>}
 
         <form onSubmit={handleSubmit(onSubmit)} className="auth-form">
           <div className="form-group">
-            <label htmlFor="email">Username</label>
+            <label htmlFor="email">USERNAME</label>
             <div className="input-wrapper">
-              <Mail size={18} className="input-icon" />
               <input
                 id="email"
                 type="text"
-                placeholder="admin or test"
+                placeholder="John Doe"
                 {...register('email')}
                 className={errors.email ? 'input-error' : ''}
               />
@@ -72,13 +86,12 @@ const Login: React.FC = () => {
           </div>
 
           <div className="form-group">
-            <label htmlFor="password">Password</label>
+            <label htmlFor="password">PASSWORD</label>
             <div className="input-wrapper">
-              <Lock size={18} className="input-icon" />
               <input
                 id="password"
                 type={showPassword ? 'text' : 'password'}
-                placeholder="••••••••"
+                placeholder="••••••••••"
                 {...register('password')}
                 className={errors.password ? 'input-error' : ''}
               />
@@ -96,18 +109,26 @@ const Login: React.FC = () => {
             )}
           </div>
 
+          <div className="keep-signed-in">
+            <label className="checkbox-label">
+              <input
+                type="checkbox"
+                checked={keepSignedIn}
+                onChange={(e) => setKeepSignedIn(e.target.checked)}
+              />
+              <span className="checkbox-custom"></span>
+              <span className="checkbox-text">Keep me signed in</span>
+            </label>
+          </div>
+
           <button
             type="submit"
             className="btn-primary"
             disabled={isLoading}
           >
-            {isLoading ? 'Signing in...' : 'Sign In'}
+            {isLoading ? 'SIGNING IN...' : 'SIGN IN'}
           </button>
         </form>
-
-        <div className="auth-footer">
-          <p>Don't have an account? <Link to="/register" className="link">Sign up here</Link></p>
-        </div>
       </div>
     </div>
   );
