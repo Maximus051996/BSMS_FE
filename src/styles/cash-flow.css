@@ -1,0 +1,129 @@
+/* ============================================================
+   Cash Flow page styles. Reuses categories / transactions tokens
+   for filters and tables; only the KPI strip and row coloring are
+   bespoke.
+   ============================================================ */
+
+.cash-flow-page .cf-header-icon {
+  background: linear-gradient(135deg, #20a16a, #0c7a4e);
+  color: #ffffff;
+  box-shadow: 0 6px 18px rgba(32, 161, 106, 0.25);
+}
+
+.cf-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.cf-kpi {
+  background: #ffffff;
+  border: 1px solid #e7e7ea;
+  border-radius: 14px;
+  padding: 16px 18px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  box-shadow: 0 4px 14px rgba(20, 20, 22, 0.04);
+}
+
+.cf-kpi > div:not(.cf-kpi-icon) {
+  display: flex;
+  flex-direction: column;
+}
+
+.cf-kpi-label {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #767679;
+  font-weight: 600;
+}
+
+.cf-kpi strong {
+  font-size: 22px;
+  font-weight: 800;
+  color: #19191c;
+}
+
+.cf-kpi-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+}
+
+.cf-kpi-in .cf-kpi-icon {
+  background: linear-gradient(135deg, #2ec27e, #0f8a52);
+}
+.cf-kpi-out .cf-kpi-icon {
+  background: linear-gradient(135deg, #e25555, #b13030);
+}
+.cf-kpi-net .cf-kpi-icon {
+  background: linear-gradient(135deg, #4087df, #2c5cab);
+}
+.cf-kpi-net.is-negative .cf-kpi-icon {
+  background: linear-gradient(135deg, #c85b3a, #8e2f1d);
+}
+
+/* Table — reuse data-table; just tweak row colors. */
+.cf-table {
+  table-layout: fixed;
+  width: 100%;
+}
+.cf-table th,
+.cf-table td {
+  vertical-align: middle;
+}
+.cf-table .ta-right {
+  text-align: right;
+}
+.cf-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.cf-pill-in {
+  background: rgba(46, 194, 126, 0.14);
+  color: #157a4d;
+}
+.cf-pill-out {
+  background: rgba(226, 85, 85, 0.14);
+  color: #a32a2a;
+}
+.cf-source {
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: 0.03em;
+  color: #5f5f64;
+}
+.cf-ref {
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 13px;
+  color: #404044;
+}
+.cf-amt-in {
+  color: #157a4d;
+}
+.cf-amt-out {
+  color: #a32a2a;
+}
+.cf-note {
+  color: #54545a;
+  font-size: 13px;
+}
+.cf-row-in {
+  background: linear-gradient(90deg, rgba(46, 194, 126, 0.04), transparent 50%);
+}
+.cf-row-out {
+  background: linear-gradient(90deg, rgba(226, 85, 85, 0.04), transparent 50%);
+}

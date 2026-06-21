@@ -1,0 +1,41 @@
+/* Dealers page — extends categories.css with a wider modal for the multi-field form. */
+
+.modal.modal-dealer {
+    max-width: 600px;
+}
+
+.dealer-form .dealer-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+}
+
+@media (max-width: 600px) {
+    .dealer-form .dealer-row {
+        grid-template-columns: 1fr;
+    }
+}
+
+.dealer-form textarea {
+    resize: vertical;
+    min-height: 60px;
+    font-family: inherit;
+    font-size: var(--fs-sm);
+    border: 1px solid #e0e3e7;
+    border-radius: 8px;
+    padding: 10px 12px;
+    width: 100%;
+    outline: none;
+    transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.dealer-form textarea:focus {
+    border-color: #e8a830;
+    box-shadow: 0 0 0 3px rgba(232, 168, 48, 0.18);
+}
+
+.muted.small {
+    font-size: 0.78em;
+    color: #888;
+    margin-top: 2px;
+}

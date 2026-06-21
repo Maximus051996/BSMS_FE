@@ -19,6 +19,11 @@ import Billing from "./pages/Billing";
 import Transactions from "./pages/Transactions";
 import Reports from "./pages/Reports";
 import AiAssistant from "./pages/AiAssistant";
+import Dealers from "./pages/Dealers";
+import Purchases from "./pages/Purchases";
+import PurchaseForm from "./pages/PurchaseForm";
+import CashFlow from "./pages/CashFlow";
+import Customers from "./pages/Customers";
 import "./App.css";
 import "./styles/global.css";
 
@@ -58,10 +63,6 @@ function AppContent() {
     <Routes>
       {/* Auth */}
       <Route path="/login" element={<Login />} />
-      <Route path="/register" element={<Navigate to="/login" replace />} />
-
-      {/* Legacy redirect — Dashboard removed */}
-      <Route path="/dashboard" element={<Navigate to="/" replace />} />
 
       {/* Protected — admin only (sales-value pages) */}
       <Route
@@ -122,10 +123,62 @@ function AppContent() {
         }
       />
       <Route
+        path="/dealers"
+        element={
+          <ProtectedLayout>
+            <Dealers />
+          </ProtectedLayout>
+        }
+      />
+      <Route
+        path="/purchases"
+        element={
+          <ProtectedLayout>
+            <Purchases />
+          </ProtectedLayout>
+        }
+      />
+      <Route
+        path="/purchases/new"
+        element={
+          <ProtectedLayout>
+            <PurchaseForm />
+          </ProtectedLayout>
+        }
+      />
+      <Route
+        path="/purchases/:id/edit"
+        element={
+          <ProtectedLayout>
+            <PurchaseForm />
+          </ProtectedLayout>
+        }
+      />
+      <Route
         path="/billing"
         element={
           <ProtectedLayout>
             <Billing />
+          </ProtectedLayout>
+        }
+      />
+      <Route
+        path="/cash-flow"
+        element={
+          <ProtectedLayout>
+            <AdminOnlyRoute>
+              <CashFlow />
+            </AdminOnlyRoute>
+          </ProtectedLayout>
+        }
+      />
+      <Route
+        path="/customers"
+        element={
+          <ProtectedLayout>
+            <AdminOnlyRoute>
+              <Customers />
+            </AdminOnlyRoute>
           </ProtectedLayout>
         }
       />

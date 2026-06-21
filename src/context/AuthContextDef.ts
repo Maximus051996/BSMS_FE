@@ -21,7 +21,6 @@ export interface AuthContextType {
   /** True when current user has the 'staff' role. */
   isStaff: boolean;
   login: (email: string, password: string) => Promise<void>;
-  register: (name: string, email: string, password: string) => Promise<void>;
   logout: () => void;
 }
 

@@ -24,9 +24,12 @@ import {
   loadBills,
   saveBills,
   fetchBillsPage,
+  cancelBillOnServer,
+  updateBillOnServer,
   PAYMENT_MODES,
   computeLine,
   getTierPercentage,
+  billOutstanding,
   type Bill,
   type BillLineItem,
   type BillStatus,
@@ -35,6 +38,7 @@ import {
 import {
   loadStockMovements,
   saveStockMovements,
+  fetchAllStockMovements,
   computeAvailableQuantity,
   type StockMovement,
 } from '../services/stockService';
@@ -48,10 +52,14 @@ import {
   writeStockMovementsToSeedExcel,
 } from '../services/excelService';
 import PrinterDialog from '../components/PrinterDialog';
+import RecordPaymentDialog, {
+  type RecordPaymentTarget,
+} from '../components/RecordPaymentDialog';
 import '../styles/categories.css';
 import '../styles/products.css';
 import '../styles/billing.css';
 import '../styles/transactions.css';
+import '../styles/customers.css';
 
 type DatePreset = 'TODAY' | 'YESTERDAY' | 'THIS_WEEK' | 'THIS_MONTH' | 'CUSTOM' | 'ALL';
 type AmountFilter = 'ANY' | 'GT' | 'LT' | 'BETWEEN';
@@ -70,16 +78,26 @@ const Transactions: React.FC = () => {
   const [paymentFilter, setPaymentFilter] = useState<PaymentMode | 'ALL'>('ALL');
   const [statusFilter, setStatusFilter] = useState<BillStatus | 'ALL'>('ALL');
   const [amountFilter, setAmountFilter] = useState<AmountFilter>('ANY');
+  // The "draft" values are what the input is currently showing while the
+  // user is typing. The "committed" values are what the query actually uses
+  // — they only update on blur, Enter, or when the user picks a different
+  // amount mode. This avoids firing a request on every keystroke and only
+  // re-fetches once the user signals they're done.
   const [amountMin, setAmountMin] = useState('');
   const [amountMax, setAmountMax] = useState('');
+  const [committedAmountMin, setCommittedAmountMin] = useState('');
+  const [committedAmountMax, setCommittedAmountMax] = useState('');
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebounce(search, 250);
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(50);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   const [previewBill, setPreviewBill] = useState<Bill | null>(null);
   const [printingBill, setPrintingBill] = useState<Bill | null>(null);
   const [editingBill, setEditingBill] = useState<Bill | null>(null);
+  const [paymentTarget, setPaymentTarget] =
+    useState<RecordPaymentTarget | null>(null);
   const [exporting, setExporting] = useState(false);
 
   // Close preview / printer dialogs on Escape
@@ -140,16 +158,59 @@ const Transactions: React.FC = () => {
 
   /* ───────── Build query params for server-side pagination ───────── */
   const billsQuery = useMemo(
-    () => ({
+    () => {
+      // Amount filter — translate the UI's GT / LT / BETWEEN choice into
+      // concrete min/max numbers. We auto-swap if the user types min > max
+      // for BETWEEN so the range is forgiving instead of silently empty.
+      const parseAmount = (raw: string): number | undefined => {
+        const trimmed = raw.trim();
+        if (!trimmed) return undefined;
+        const n = Number(trimmed);
+        return Number.isFinite(n) && n >= 0 ? n : undefined;
+      };
+      let minAmount: number | undefined;
+      let maxAmount: number | undefined;
+      if (amountFilter === 'GT') {
+        minAmount = parseAmount(committedAmountMin);
+      } else if (amountFilter === 'LT') {
+        maxAmount = parseAmount(committedAmountMax);
+      } else if (amountFilter === 'BETWEEN') {
+        minAmount = parseAmount(committedAmountMin);
+        maxAmount = parseAmount(committedAmountMax);
+        if (
+          minAmount !== undefined &&
+          maxAmount !== undefined &&
+          minAmount > maxAmount
+        ) {
+          [minAmount, maxAmount] = [maxAmount, minAmount];
+        }
+      }
+
+      return {
+        page,
+        limit,
+        q: debouncedSearch.trim() || undefined,
+        from: dateRange.from || undefined,
+        to: dateRange.to || undefined,
+        status: statusFilter !== 'ALL' ? statusFilter : undefined,
+        paymentMode: paymentFilter !== 'ALL' ? paymentFilter : undefined,
+        minAmount,
+        maxAmount,
+        _r: refreshKey || undefined,
+      };
+    },
+    [
       page,
       limit,
-      q: debouncedSearch.trim() || undefined,
-      from: dateRange.from || undefined,
-      to: dateRange.to || undefined,
-      status: statusFilter !== 'ALL' ? statusFilter : undefined,
-      paymentMode: paymentFilter !== 'ALL' ? paymentFilter : undefined,
-    }),
-    [page, limit, debouncedSearch, dateRange, statusFilter, paymentFilter]
+      debouncedSearch,
+      dateRange,
+      statusFilter,
+      paymentFilter,
+      amountFilter,
+      committedAmountMin,
+      committedAmountMax,
+      refreshKey,
+    ]
   );
 
   /* ───────── Fetch paginated bills ───────── */
@@ -181,53 +242,22 @@ const Transactions: React.FC = () => {
   const cancelBill = async (bill: Bill) => {
     if (bill.status !== 'COMPLETED') return;
     const reason = window.prompt(
-      `Cancel bill ${bill.billNumber}? This will return all items to stock.\n\nEnter reason (optional):`,
+      `Cancel bill ${bill.billNumber}? This will return all items to stock.\n\nEnter reason:`,
       ''
     );
-    if (reason === null) return; // user pressed Cancel
-
-    const now = new Date().toISOString();
-
-    // 1) Reverse stock: for each line item, generate a stock IN movement
-    const newMoves: StockMovement[] = [];
-    for (const it of bill.items) {
-      // Find current balance for this product
-      const productMoves = [...movements, ...newMoves]
-        .filter((m) => m.productId === it.productId)
-        .sort((a, b) => (a.date < b.date ? -1 : 1));
-      const lastBalance =
-        productMoves.length > 0
-          ? productMoves[productMoves.length - 1].balanceAfter
-          : 0;
-      newMoves.push({
-        id: `mov_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        date: now,
-        productId: it.productId,
-        productName: it.productName,
-        type: 'IN',
-        quantity: it.quantity,
-        balanceAfter: lastBalance + it.quantity,
-        note: `Bill ${bill.billNumber} cancelled${reason ? ` · ${reason}` : ''}`,
-        createdBy: actor,
-        createdAt: now,
-      });
-    }
-
-    const updatedMovements = [...movements, ...newMoves];
-    setMovements(updatedMovements);
-    saveStockMovements(updatedMovements);
-    if (previewBill?.id === bill.id) {
-      setPreviewBill(null);
-    }
-
+    if (reason === null) return;
+    const trimmedReason = reason.trim() || 'No reason given';
     try {
-      await Promise.all([
-        writeBillsToSeedExcel([bill]),
-        writeStockMovementsToSeedExcel(updatedMovements),
-      ]);
+      await cancelBillOnServer(bill.id, trimmedReason);
+      // Refresh local stock cache from BE — cancel writes IN movements.
+      const fresh = await fetchAllStockMovements();
+      setMovements(fresh);
+      saveStockMovements(fresh);
+      if (previewBill?.id === bill.id) setPreviewBill(null);
+      // The paginated bills list will refresh on next render via the hook.
+      setRefreshKey((k) => k + 1);
     } catch (err) {
-      // eslint-disable-next-line no-console
-      console.warn('Cancel sync failed (saved locally):', err);
+      alert(err instanceof Error ? err.message : 'Cancel failed');
     }
   };
 
@@ -237,78 +267,35 @@ const Transactions: React.FC = () => {
     edited: Bill
   ): Promise<void> => {
     if (original.status !== 'COMPLETED') return;
-    const now = new Date().toISOString();
-
-    // Compute per-product quantity deltas vs the original bill so we can
-    // generate stock IN/OUT corrections rather than wiping and re-creating.
-    const origQty = new Map<string, number>();
-    for (const it of original.items) {
-      origQty.set(it.productId, (origQty.get(it.productId) ?? 0) + it.quantity);
-    }
-    const newQty = new Map<string, number>();
-    for (const it of edited.items) {
-      newQty.set(it.productId, (newQty.get(it.productId) ?? 0) + it.quantity);
-    }
-
-    const allIds = new Set([...origQty.keys(), ...newQty.keys()]);
-    const newMoves: StockMovement[] = [];
-    for (const pid of allIds) {
-      const before = origQty.get(pid) ?? 0;
-      const after = newQty.get(pid) ?? 0;
-      const delta = after - before; // +ve means more sold (need OUT), -ve means returned (need IN)
-      if (delta === 0) continue;
-
-      const productMoves = [...movements, ...newMoves]
-        .filter((m) => m.productId === pid)
-        .sort((a, b) => (a.date < b.date ? -1 : 1));
-      const lastBalance =
-        productMoves.length > 0
-          ? productMoves[productMoves.length - 1].balanceAfter
-          : 0;
-
-      const productName =
-        edited.items.find((it) => it.productId === pid)?.productName ||
-        original.items.find((it) => it.productId === pid)?.productName ||
-        '';
-
-      const type = delta > 0 ? 'OUT' : 'IN';
-      const qty = Math.abs(delta);
-      const balanceAfter = type === 'OUT' ? lastBalance - qty : lastBalance + qty;
-
-      newMoves.push({
-        id: `mov_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        date: now,
-        productId: pid,
-        productName,
-        type,
-        quantity: qty,
-        balanceAfter,
-        note: `Bill ${edited.billNumber} edited`,
-        createdBy: actor,
-        createdAt: now,
-      });
-    }
-
-    const updatedMovements = newMoves.length > 0 ? [...movements, ...newMoves] : movements;
-    const stamped: Bill = {
-      ...edited,
-      lastEditedAt: now,
-      lastEditedBy: actor,
-    };
-
-    setMovements(updatedMovements);
-    if (newMoves.length > 0) saveStockMovements(updatedMovements);
-    if (previewBill?.id === stamped.id) setPreviewBill(stamped);
-    setEditingBill(null);
-
     try {
-      await Promise.all([
-        writeBillsToSeedExcel([stamped]),
-        ...(newMoves.length > 0 ? [writeStockMovementsToSeedExcel(updatedMovements)] : []),
-      ]);
+      // BE re-runs stock corrections atomically.
+      const updated = await updateBillOnServer(original.id, {
+        billNumber: edited.billNumber,
+        date: edited.date,
+        customerName: edited.customerName,
+        customerMobile: edited.customerMobile,
+        isWalkIn: edited.isWalkIn,
+        priceTier: edited.priceTier,
+        paymentMode: edited.paymentMode,
+        status: edited.status,
+        items: edited.items,
+        subtotal: edited.subtotal,
+        totalQuantity: edited.totalQuantity,
+        totalDiscount: edited.totalDiscount,
+        tax: edited.tax,
+        grandTotal: edited.grandTotal,
+        paidAmount: edited.paidAmount,
+        balance: edited.balance,
+      });
+      // Refresh stock cache after BE may have written corrections
+      const fresh = await fetchAllStockMovements();
+      setMovements(fresh);
+      saveStockMovements(fresh);
+      if (previewBill?.id === updated.id) setPreviewBill(updated);
+      setEditingBill(null);
+      setRefreshKey((k) => k + 1);
     } catch (err) {
-      // eslint-disable-next-line no-console
-      console.warn('Edit sync failed (saved locally):', err);
+      alert(err instanceof Error ? err.message : 'Edit failed');
     }
   };
 
@@ -354,8 +341,22 @@ const Transactions: React.FC = () => {
     setAmountFilter('ANY');
     setAmountMin('');
     setAmountMax('');
+    setCommittedAmountMin('');
+    setCommittedAmountMax('');
     setSearch('');
     setPage(1);
+  };
+
+  /* Commit the typed amount value into the query. We sanitize the raw
+     input here too so a stray "." or empty string doesn't kick off a
+     useless re-fetch. Called from onBlur and Enter. */
+  const commitAmountMin = () => {
+    const cleaned = amountMin.trim();
+    if (cleaned !== committedAmountMin) setCommittedAmountMin(cleaned);
+  };
+  const commitAmountMax = () => {
+    const cleaned = amountMax.trim();
+    if (cleaned !== committedAmountMax) setCommittedAmountMax(cleaned);
   };
 
   const datePresetLabels: Array<{ value: DatePreset; label: string }> = [
@@ -569,6 +570,8 @@ const Transactions: React.FC = () => {
                       setAmountFilter('ANY');
                       setAmountMin('');
                       setAmountMax('');
+                      setCommittedAmountMin('');
+                      setCommittedAmountMax('');
                     }}
                   >
                     Any
@@ -604,6 +607,13 @@ const Transactions: React.FC = () => {
                       value={amountMin}
                       placeholder="Min"
                       onChange={(e) => setAmountMin(e.target.value.replace(/[^\d.]/g, ''))}
+                      onBlur={commitAmountMin}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          commitAmountMin();
+                        }
+                      }}
                     />
                   </div>
                 )}
@@ -616,6 +626,13 @@ const Transactions: React.FC = () => {
                       value={amountMax}
                       placeholder="Max"
                       onChange={(e) => setAmountMax(e.target.value.replace(/[^\d.]/g, ''))}
+                      onBlur={commitAmountMax}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          commitAmountMax();
+                        }
+                      }}
                     />
                   </div>
                 )}
@@ -742,6 +759,29 @@ const Transactions: React.FC = () => {
                             >
                               <Printer size={20} strokeWidth={2.4} />
                             </button>
+                            {b.status === 'COMPLETED' &&
+                              billOutstanding(b) > 0 && (
+                                <button
+                                  className="action-btn print"
+                                  title={`Record payment · ₹${billOutstanding(b).toFixed(2)} due`}
+                                  onClick={() =>
+                                    setPaymentTarget({
+                                      refType: 'BILL',
+                                      refId: b.id,
+                                      refNumber: b.billNumber,
+                                      partyName: b.customerName,
+                                      grandTotal: b.grandTotal,
+                                      alreadyPaid: b.paidAmount,
+                                      suggestedMethod:
+                                        b.paymentMode === 'MIXED'
+                                          ? 'CASH'
+                                          : b.paymentMode,
+                                    })
+                                  }
+                                >
+                                  <IndianRupee size={20} strokeWidth={2.4} />
+                                </button>
+                              )}
                             {b.status === 'COMPLETED' && (
                               <button
                                 className="action-btn delete"
@@ -952,6 +992,17 @@ const Transactions: React.FC = () => {
           onSave={(updated) => saveEditedBill(editingBill, updated)}
         />
       )}
+
+      <RecordPaymentDialog
+        target={paymentTarget}
+        onClose={() => setPaymentTarget(null)}
+        onSaved={() => {
+          setPaymentTarget(null);
+          // Bills list is paginated server-side; bumping refreshKey forces
+          // a refetch so the new outstanding shows up immediately.
+          setRefreshKey((k) => k + 1);
+        }}
+      />
     </div>
   );
 };

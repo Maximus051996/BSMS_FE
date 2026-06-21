@@ -1941,7 +1941,29 @@
     from {
         transform: rotate(0deg);
     }
+
     to {
         transform: rotate(360deg);
     }
+}
+
+
+/* Stock-shortage banner shown above the Generate Bill button */
+.checkout-stock-warning {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 14px;
+    margin: 0 0 10px;
+    background: linear-gradient(135deg, #ffe8e8, #ffd4d4);
+    border: 1px solid rgba(231, 76, 60, 0.35);
+    border-radius: 10px;
+    color: #b03a2e;
+    font-size: 0.85em;
+    line-height: 1.4;
+}
+
+.checkout-stock-warning svg {
+    flex-shrink: 0;
+    margin-top: 1px;
 }

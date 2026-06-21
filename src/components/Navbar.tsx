@@ -1,18 +1,42 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../hooks/useAuth";
-import { LogOut, Menu, X } from "lucide-react";
+import { LogOut, Menu, X, Eraser } from "lucide-react";
 import "../styles/navbar.css";
+
+/** localStorage keys the FE writes to. The data caches were removed —
+ *  the BE is the single source of truth — but the bill counter still
+ *  lives here because it's a sequence number, not data. */
+const LOCAL_DATA_KEYS = [
+  "bsms_bill_counter_v1",
+];
 
 const Navbar: React.FC = () => {
   const navigate = useNavigate();
-  const { user, logout } = useAuth();
+  const { user, logout, isSuperAdmin } = useAuth();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [showUsername, setShowUsername] = useState(false);
 
   const handleLogout = () => {
     logout();
     navigate("/login");
+  };
+
+  const handleClearLocal = () => {
+    if (
+      !window.confirm(
+        "Clear all locally cached data (categories, products, bills, stock)?\n\nThis won't touch the backend or your login. Pages will reload from the server."
+      )
+    )
+      return;
+    for (const k of LOCAL_DATA_KEYS) {
+      try {
+        localStorage.removeItem(k);
+      } catch {
+        /* ignore */
+      }
+    }
+    window.location.reload();
   };
 
   return (
@@ -137,6 +161,15 @@ const Navbar: React.FC = () => {
             >
               <LogOut size={18} />
             </button>
+            {isSuperAdmin && (
+              <button
+                className="logout-btn navbar-clear-btn"
+                onClick={handleClearLocal}
+                title="Clear local cache (FE only)"
+              >
+                <Eraser size={18} />
+              </button>
+            )}
           </div>
         </div>
       </div>

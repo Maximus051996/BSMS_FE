@@ -1,5 +1,11 @@
-import * as XLSX from 'xlsx';
-import { apiUrl } from './apiClient';
+/**
+ * Categories service — server-only.
+ *
+ * No localStorage cache. Every read goes through the BE so the xlsx is the
+ * single source of truth and stale data can never linger after a hard delete
+ * or restore.
+ */
+import { apiRequest, ApiError } from './apiClient';
 
 export type Priority = 'Low' | 'Medium' | 'High';
 
@@ -16,102 +22,90 @@ export interface Category {
   deletedAt: string;
 }
 
-const STORAGE_KEY = 'bsms_categories_v3';
-const SEED_URL = '/data/categories.xlsx';
 const PRIORITIES: Priority[] = ['Low', 'Medium', 'High'];
 
-function normalizePriority(value: unknown): Priority {
-  const s = String(value ?? '').trim().toLowerCase();
-  if (s === 'high') return 'High';
-  if (s === 'low') return 'Low';
-  return 'Medium';
+/** Fetch all categories from the BE. The list is small enough to load in
+ *  one shot — the page does its own filtering / pagination locally. */
+export async function fetchCategoriesFromServer(): Promise<Category[]> {
+  const res = await apiRequest<{ items: Category[] }>('/api/categories');
+  return res.items;
 }
 
-/** Coerce a raw spreadsheet/JSON row into a typed Category. */
-function normalize(row: Record<string, unknown>, index: number): Category {
-  const isDeletedRaw = row.isDeleted;
-  const isDeleted =
-    typeof isDeletedRaw === 'boolean'
-      ? isDeletedRaw
-      : String(isDeletedRaw ?? '').toLowerCase() === 'true';
-
-  return {
-    id: String(row.id ?? `cat_${Date.now()}_${index}`),
-    name: String(row.name ?? '').trim(),
-    priority: normalizePriority(row.priority),
-    isDeleted,
-    createdBy: String(row.createdBy ?? 'system'),
-    createdAt: String(row.createdAt ?? new Date().toISOString()),
-    updatedBy: String(row.updatedBy ?? 'system'),
-    updatedAt: String(row.updatedAt ?? new Date().toISOString()),
-    deletedBy: String(row.deletedBy ?? ''),
-    deletedAt: String(row.deletedAt ?? ''),
-  };
-}
-
-function readStorage(): Category[] | null {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as unknown[];
-    if (!Array.isArray(parsed)) return null;
-    return parsed.map((row, idx) => normalize(row as Record<string, unknown>, idx));
-  } catch {
-    return null;
-  }
-}
-
-function writeStorage(items: Category[]): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
-}
-
-/** Load categories: localStorage first, falling back to the seed xlsx. */
+/** Backwards-compatible alias used by older callers (e.g. SearchableSelect
+ *  options on Products / StockHistory pages). Always hits the BE. */
 export async function loadCategories(): Promise<Category[]> {
-  const cached = readStorage();
-  if (cached) return cached;
-
-  const res = await fetch(apiUrl(SEED_URL));
-  if (!res.ok) {
-    throw new Error(`Failed to load seed (${res.status})`);
-  }
-  const buf = await res.arrayBuffer();
-  const wb = XLSX.read(buf, { type: 'array' });
-  const sheetName = wb.SheetNames[0];
-  const sheet = wb.Sheets[sheetName];
-  const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
-    defval: '',
-  });
-  const items = rows.map((row, idx) => normalize(row, idx));
-  writeStorage(items);
-  return items;
+  return fetchCategoriesFromServer();
 }
 
-/** Persist categories to localStorage. */
-export function saveCategories(items: Category[]): void {
-  writeStorage(items);
+/** @deprecated No-op. The BE owns persistence; this exists only so older
+ *  call sites that haven't migrated to direct fetchCategoriesFromServer
+ *  refresh-after-write don't crash on undefined. Remove once all pages
+ *  drop their save* calls. */
+export function saveCategories(_items: Category[]): void {
+  /* no-op */
 }
 
-/** Pick a sensible default priority. */
 export function defaultPriority(): Priority {
   return 'Medium';
 }
 
 export const PRIORITY_OPTIONS = PRIORITIES;
 
-/** Convert categories to a downloadable xlsx blob URL. */
-export function exportCategoriesToXlsx(items: Category[]): Blob {
+export async function createCategoryOnServer(input: {
+  name: string;
+  priority: Priority;
+}): Promise<Category> {
+  const res = await apiRequest<{ item: Category }>('/api/categories', {
+    method: 'POST',
+    json: input,
+  });
+  return res.item;
+}
+
+export async function updateCategoryOnServer(
+  id: string,
+  input: { name?: string; priority?: Priority }
+): Promise<void> {
+  await apiRequest<{ ok: true }>(`/api/categories/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    json: input,
+  });
+}
+
+export async function toggleCategorySoftDeleteOnServer(id: string): Promise<void> {
+  await apiRequest<{ ok: true }>(
+    `/api/categories/${encodeURIComponent(id)}/soft-delete`,
+    { method: 'POST' }
+  );
+}
+
+export async function bulkCreateCategoriesOnServer(
+  names: string[],
+  priority: Priority
+): Promise<void> {
+  await apiRequest<{ count: number }>('/api/categories/bulk', {
+    method: 'POST',
+    json: { names, priority },
+  });
+}
+
+export async function hardDeleteCategoriesOnServer(ids: string[]): Promise<number> {
+  const res = await apiRequest<{ deleted: number }>('/api/categories/hard-delete', {
+    method: 'POST',
+    json: { ids },
+  });
+  return res.deleted;
+}
+
+/** One-shot xlsx blob for the export button (computed client-side from
+ *  current data — does not hit the BE export endpoint). */
+export async function exportCategoriesToXlsxAsync(items: Category[]): Promise<Blob> {
+  const XLSX = await import('xlsx');
   const ws = XLSX.utils.json_to_sheet(items, {
     header: [
-      'id',
-      'name',
-      'priority',
-      'isDeleted',
-      'createdBy',
-      'createdAt',
-      'updatedBy',
-      'updatedAt',
-      'deletedBy',
-      'deletedAt',
+      'id', 'name', 'priority', 'isDeleted',
+      'createdBy', 'createdAt', 'updatedBy', 'updatedAt',
+      'deletedBy', 'deletedAt',
     ],
   });
   const wb = XLSX.utils.book_new();
@@ -121,3 +115,5 @@ export function exportCategoriesToXlsx(items: Category[]): Blob {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
 }
+
+export { ApiError };

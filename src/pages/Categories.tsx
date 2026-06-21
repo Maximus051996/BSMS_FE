@@ -20,10 +20,13 @@ import { useAuth } from '../hooks/useAuth';
 import { useDebounce } from '../hooks/useDebounce';
 import useEscapeKey from '../hooks/useEscapeKey';
 import {
-  loadCategories,
-  saveCategories,
   defaultPriority,
   PRIORITY_OPTIONS,
+  createCategoryOnServer,
+  updateCategoryOnServer,
+  toggleCategorySoftDeleteOnServer,
+  bulkCreateCategoriesOnServer,
+  fetchCategoriesFromServer,
   type Category,
   type Priority,
 } from '../services/categoriesService';
@@ -64,15 +67,19 @@ const Categories: React.FC = () => {
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState<FormState>(emptyForm);
   const [formError, setFormError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
 
   // Checkbox selection for hard-delete
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
+  // Load: always from BE — no local cache. The list is small enough that
+  // a single GET per mount is fine, and stale local data after a delete
+  // / restore is exactly what we needed to avoid.
   useEffect(() => {
     let alive = true;
-    loadCategories()
+    fetchCategoriesFromServer()
       .then((items) => {
         if (alive) setCategories(items);
       })
@@ -142,9 +149,10 @@ const Categories: React.FC = () => {
     el.indeterminate = someVisibleSelected && !allVisibleSelected;
   }, [allVisibleSelected, someVisibleSelected]);
 
+  // The BE is the source of truth. `persist` is just a state setter now —
+  // the no-op saveCategories import is left for compat.
   const persist = (next: Category[]) => {
     setCategories(next);
-    saveCategories(next);
   };
 
   const openCreate = () => {
@@ -167,8 +175,9 @@ const Categories: React.FC = () => {
 
   useEscapeKey(closeModal, modalOpen);
 
-  const submitForm = (e: React.FormEvent) => {
+  const submitForm = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return; // guard against double-submit (Enter + click, etc.)
     const name = form.name.trim().toUpperCase();
     if (!name) {
       setFormError('Category name is required');
@@ -188,56 +197,62 @@ const Categories: React.FC = () => {
       return;
     }
 
-    const now = new Date().toISOString();
-    if (form.id) {
-      const next = categories.map((c) =>
-        c.id === form.id
-          ? { ...c, name, priority: form.priority, updatedBy: actor, updatedAt: now }
-          : c
-      );
-      persist(next);
-    } else {
-      const newCat: Category = {
-        id: `cat_${Date.now()}`,
-        name,
-        priority: form.priority,
-        isDeleted: false,
-        createdBy: actor,
-        createdAt: now,
-        updatedBy: actor,
-        updatedAt: now,
-        deletedBy: '',
-        deletedAt: '',
-      };
-      persist([...categories, newCat]);
+    setSubmitting(true);
+    try {
+      if (form.id) {
+        await updateCategoryOnServer(form.id, { name, priority: form.priority });
+        const refreshed = await fetchCategoriesFromServer();
+        persist(refreshed);
+      } else {
+        const created = await createCategoryOnServer({ name, priority: form.priority });
+        persist([...categories, created]);
+      }
+      closeModal();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to save');
+    } finally {
+      setSubmitting(false);
     }
-    closeModal();
   };
 
   // Bulk hard delete — permanently erases all checked rows (superadmin only)
-  const hardDeleteSelected = () => {
+  const hardDeleteSelected = async () => {
     if (!isSuperAdmin || selectedIds.size === 0) return;
-    persist(categories.filter((c) => !selectedIds.has(c.id)));
-    setSelectedIds(new Set());
+    if (
+      !window.confirm(
+        `Permanently delete ${selectedIds.size} categor${
+          selectedIds.size === 1 ? 'y' : 'ies'
+        }?`
+      )
+    )
+      return;
+    try {
+      // Use the BE hard-delete endpoint so the xlsx is the source of truth.
+      const ids = [...selectedIds];
+      const { apiRequest } = await import('../services/apiClient');
+      await apiRequest('/api/categories/hard-delete', {
+        method: 'POST',
+        json: { ids },
+      });
+      const refreshed = await fetchCategoriesFromServer();
+      persist(refreshed);
+      setSelectedIds(new Set());
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Hard delete failed');
+    }
   };
 
-  // Soft delete / restore
-  const toggleDelete = (cat: Category) => {
-    if (!isAdmin) return;
-    const now = new Date().toISOString();
-    const next = categories.map((c) =>
-      c.id === cat.id
-        ? {
-            ...c,
-            isDeleted: !c.isDeleted,
-            deletedBy: !c.isDeleted ? actor : '',
-            deletedAt: !c.isDeleted ? now : '',
-            updatedBy: actor,
-            updatedAt: now,
-          }
-        : c
-    );
-    persist(next);
+  // Soft delete / restore — staff can soft-delete, but only admin/superadmin
+  // can RESTORE a deleted row (matches BE; staff can't bring back history).
+  const toggleDelete = async (cat: Category) => {
+    if (cat.isDeleted && !isAdmin) return; // staff can't restore
+    try {
+      await toggleCategorySoftDeleteOnServer(cat.id);
+      const refreshed = await fetchCategoriesFromServer();
+      persist(refreshed);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Failed to update');
+    }
   };
 
   const formatDate = (iso: string) => {
@@ -438,7 +453,9 @@ const Categories: React.FC = () => {
                               <SquarePen size={22} strokeWidth={2.4} />
                             </button>
                           )}
-                          {isAdmin && (
+                          {/* Soft-delete is allowed for everyone; restoring
+                              a deleted row is admin/superadmin only. */}
+                          {(!cat.isDeleted || isAdmin) && (
                             <button
                               className={`action-btn ${cat.isDeleted ? 'restore' : 'delete'}`}
                               title={cat.isDeleted ? 'Restore' : 'Soft delete'}
@@ -580,8 +597,16 @@ const Categories: React.FC = () => {
                 <button type="button" className="btn-cancel" onClick={closeModal}>
                   Cancel
                 </button>
-                <button type="submit" className="btn-save" disabled={!form.name.trim()}>
-                  {form.id ? 'Save Changes' : 'Create Category'}
+                <button
+                  type="submit"
+                  className="btn-save"
+                  disabled={submitting || !form.name.trim()}
+                >
+                  {submitting
+                    ? 'Saving…'
+                    : form.id
+                      ? 'Save Changes'
+                      : 'Create Category'}
                 </button>
               </div>
             </form>
@@ -594,8 +619,26 @@ const Categories: React.FC = () => {
           existing={categories}
           actor={actor}
           onClose={() => setBulkOpen(false)}
-          onAdd={(newCats) => {
-            persist([...categories, ...newCats]);
+          onAdd={async (newCats) => {
+            // newCats already has assigned priority — push names + priority
+            // to the BE, then re-pull so the server-issued ids/timestamps
+            // win over the client placeholders.
+            try {
+              if (newCats.length > 0) {
+                const priority = newCats[0].priority;
+                await bulkCreateCategoriesOnServer(
+                  newCats.map((c) => c.name),
+                  priority
+                );
+                const refreshed = await fetchCategoriesFromServer();
+                persist(refreshed);
+              }
+            } catch (err) {
+              // Fallback to local-only insert on BE failure
+              // eslint-disable-next-line no-console
+              console.warn('Bulk BE write failed, falling back to local:', err);
+              persist([...categories, ...newCats]);
+            }
             setBulkOpen(false);
           }}
         />
@@ -612,7 +655,7 @@ interface BulkAddModalProps {
   existing: Category[];
   actor: string;
   onClose: () => void;
-  onAdd: (cats: Category[]) => void;
+  onAdd: (cats: Category[]) => void | Promise<void>;
 }
 
 type ParsedRow = {

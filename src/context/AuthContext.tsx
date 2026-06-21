@@ -136,35 +136,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     localStorage.setItem('bsms_user', JSON.stringify(userData));
   };
 
-  const register = async (name: string, email: string, password: string) => {
-    // Simulate API delay
-    await new Promise((resolve) => setTimeout(resolve, 800));
-
-    const seed = loadSeedUsers();
-    const taken = seed.some(
-      (u) => u.username.toLowerCase() === email.trim().toLowerCase()
-    );
-    if (taken) {
-      throw new Error('Username already exists. Use login to access.');
-    }
-
-    if (!name || !email || password.length < 8) {
-      throw new Error('Registration failed. Check all fields.');
-    }
-
-    // Self-registered users default to 'staff' so they can't bypass admin gating.
-    const userData: User = {
-      id: `user_${Math.random().toString(36).slice(2, 11)}`,
-      email,
-      name,
-      role: 'staff',
-      token: `token_${Date.now()}`,
-    };
-
-    setUser(userData);
-    localStorage.setItem('bsms_user', JSON.stringify(userData));
-  };
-
   const logout = () => {
     setUser(null);
     localStorage.removeItem('bsms_user');
@@ -179,7 +150,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     isAdmin: user?.role === 'admin' || user?.role === 'superadmin',
     isStaff: user?.role === 'staff',
     login,
-    register,
     logout,
   };
 

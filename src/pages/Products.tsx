@@ -33,6 +33,11 @@ import {
   parseImportRows,
   readWorkbookRows,
   buildImportTemplate,
+  fetchProductsFromServer,
+  createProductOnServer,
+  updateProductOnServer,
+  toggleProductSoftDeleteOnServer,
+  hardDeleteProductsOnServer,
   type Product,
   type ParsedImportRow,
 } from '../services/productsService';
@@ -40,9 +45,14 @@ import {
   loadStockMovements,
   saveStockMovements,
   computeAvailableQuantity,
+  createStockMovementOnServer,
+  fetchAllStockMovements,
   type StockMovement,
   type MovementType,
 } from '../services/stockService';
+import {
+  fetchCategoriesFromServer,
+} from '../services/categoriesService';
 import {
   downloadProductsAsExcel,
   writeProductsToSeedExcel,
@@ -129,18 +139,37 @@ const Products: React.FC = () => {
   // Import modal state
   const [importOpen, setImportOpen] = useState(false);
 
-  // Initial load
+  // Initial load — prefer the BE for products / categories / stock so the
+  // xlsx is the source of truth. Falls back to the legacy local seed/cache
+  // only if the BE is unreachable.
   useEffect(() => {
     let alive = true;
-    Promise.all([loadProducts(), loadCategories(), loadStockMovements()])
+    Promise.all([
+      fetchProductsFromServer(),
+      fetchCategoriesFromServer(),
+      fetchAllStockMovements(),
+    ])
       .then(([p, c, m]) => {
         if (!alive) return;
         setProducts(p);
         setCategories(c);
         setMovements(m);
+        // refresh local caches so cross-page reads stay coherent
+        saveProducts(p);
+        saveStockMovements(m);
       })
-      .catch((e: unknown) => {
-        if (alive) setError(e instanceof Error ? e.message : 'Failed to load');
+      .catch(() => {
+        if (!alive) return;
+        Promise.all([loadProducts(), loadCategories(), loadStockMovements()])
+          .then(([p, c, m]) => {
+            if (!alive) return;
+            setProducts(p);
+            setCategories(c);
+            setMovements(m);
+          })
+          .catch((e2: unknown) => {
+            if (alive) setError(e2 instanceof Error ? e2.message : 'Failed to load');
+          });
       })
       .finally(() => alive && setLoading(false));
     return () => {
@@ -238,10 +267,23 @@ const Products: React.FC = () => {
   };
 
   // Bulk hard delete — permanently erases all checked rows (superadmin only)
-  const hardDeleteSelected = () => {
+  // Bulk hard delete — superadmin only
+  const hardDeleteSelected = async () => {
     if (!isSuperAdmin || selectedIds.size === 0) return;
-    persistProducts(products.filter((p) => !selectedIds.has(p.id)));
-    setSelectedIds(new Set());
+    if (
+      !window.confirm(
+        `Permanently delete ${selectedIds.size} product${selectedIds.size === 1 ? '' : 's'}?`
+      )
+    )
+      return;
+    try {
+      await hardDeleteProductsOnServer([...selectedIds]);
+      const refreshed = await fetchProductsFromServer();
+      persistProducts(refreshed);
+      setSelectedIds(new Set());
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Hard delete failed');
+    }
   };
 
   const persistMovements = (next: StockMovement[]) => {
@@ -284,7 +326,7 @@ const Products: React.FC = () => {
     return Number.isFinite(n) ? n : 0;
   };
 
-  const submitForm = (e: React.FormEvent) => {
+  const submitForm = async (e: React.FormEvent) => {
     e.preventDefault();
     const name = form.name.trim();
     if (!name) {
@@ -309,59 +351,51 @@ const Products: React.FC = () => {
       return;
     }
 
-    const now = new Date().toISOString();
+    const payload = {
+      name,
+      barcode: form.barcode.trim(),
+      mrp: num(form.mrp),
+      categoryId: cat.id,
+      beginningQuantity: num(form.beginningQuantity),
+      lowQuantityAlert: num(form.lowQuantityAlert),
+      retailPercentage: num(form.retailPercentage),
+      shopPercentage: num(form.shopPercentage),
+      wholesalePercentage: num(form.wholesalePercentage),
+      customPercentage: num(form.customPercentage),
+    };
 
-    if (form.id) {
-      const next = products.map((p) =>
-        p.id === form.id
-          ? {
-              ...p,
-              name,
-              barcode: form.barcode.trim(),
-              mrp: num(form.mrp),
-              categoryId: cat.id,
-              categoryName: cat.name,
-              beginningQuantity: num(form.beginningQuantity),
-              lowQuantityAlert: num(form.lowQuantityAlert),
-              retailPercentage: num(form.retailPercentage),
-              shopPercentage: num(form.shopPercentage),
-              wholesalePercentage: num(form.wholesalePercentage),
-              customPercentage: num(form.customPercentage),
-              updatedBy: actor,
-              updatedAt: now,
-            }
-          : p
-      );
-      persistProducts(next);
-    } else {
-      const newProduct: Product = {
-        id: `prd_${Date.now()}`,
-        name,
-        barcode: form.barcode.trim(),
-        mrp: num(form.mrp),
-        categoryId: cat.id,
-        categoryName: cat.name,
-        beginningQuantity: num(form.beginningQuantity),
-        lowQuantityAlert: num(form.lowQuantityAlert),
-        retailPercentage: num(form.retailPercentage),
-        shopPercentage: num(form.shopPercentage),
-        wholesalePercentage: num(form.wholesalePercentage),
-        customPercentage: num(form.customPercentage),
-        isDeleted: false,
-        createdBy: actor,
-        createdAt: now,
-        updatedBy: actor,
-        updatedAt: now,
-        deletedBy: '',
-        deletedAt: '',
-      };
-      persistProducts([...products, newProduct]);
+    try {
+      if (form.id) {
+        await updateProductOnServer(form.id, payload);
+      } else {
+        await createProductOnServer(payload);
+      }
+      const refreshed = await fetchProductsFromServer();
+      persistProducts(refreshed);
+      closeModal();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to save');
     }
-    closeModal();
   };
 
-  const toggleDelete = (product: Product) => {
-    if (!isAdmin) return; // staff cannot soft-delete
+  // Soft delete / restore — staff can soft-delete, but only admin/superadmin
+  // can RESTORE a deleted row (matches Categories behaviour and BE contract).
+  const toggleDelete = async (product: Product) => {
+    if (product.isDeleted && !isAdmin) return; // staff can't restore
+    try {
+      await toggleProductSoftDeleteOnServer(product.id);
+      const refreshed = await fetchProductsFromServer();
+      persistProducts(refreshed);
+      const remainingDeleted = refreshed.filter((p) => p.isDeleted).length;
+      if (remainingDeleted === 0) setShowDeleted(false);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Failed to toggle');
+    }
+  };
+
+  // Removed legacy local toggleDelete body (now server-driven above).
+  const _toggleDeleteLegacyUnused = (product: Product) => {
+    if (!isAdmin) return;
     const now = new Date().toISOString();
     const next = products.map((p) =>
       p.id === product.id
@@ -376,10 +410,8 @@ const Products: React.FC = () => {
         : p
     );
     persistProducts(next);
-    // If restoring the last deleted product, auto-hide the deleted view
-    const remainingDeleted = next.filter((p) => p.isDeleted).length;
-    if (remainingDeleted === 0) setShowDeleted(false);
   };
+  void _toggleDeleteLegacyUnused;
 
   /* ---- Stock movement actions ---- */
 
@@ -404,7 +436,7 @@ const Products: React.FC = () => {
   useEscapeKey(closeModal, modalOpen);
   useEscapeKey(closeStockModal, stockModalOpen);
 
-  const submitStockForm = (e: React.FormEvent) => {
+  const submitStockForm = async (e: React.FormEvent) => {
     e.preventDefault();
     const product = products.find((p) => p.id === stockForm.productId);
     if (!product) {
@@ -418,30 +450,23 @@ const Products: React.FC = () => {
     }
     const currentAvailable = productAvailable(product);
     if (stockForm.type === 'OUT' && qty > currentAvailable) {
-      setStockFormError(
-        `Not enough stock. Available: ${currentAvailable}`
-      );
+      setStockFormError(`Not enough stock. Available: ${currentAvailable}`);
       return;
     }
 
-    const now = new Date().toISOString();
-    const balanceAfter =
-      stockForm.type === 'IN' ? currentAvailable + qty : currentAvailable - qty;
-
-    const movement: StockMovement = {
-      id: `mov_${Date.now()}`,
-      date: now,
-      productId: product.id,
-      productName: product.name,
-      type: stockForm.type,
-      quantity: qty,
-      balanceAfter,
-      note: stockForm.note.trim(),
-      createdBy: actor,
-      createdAt: now,
-    };
-    persistMovements([...movements, movement]);
-    closeStockModal();
+    try {
+      await createStockMovementOnServer({
+        productId: product.id,
+        type: stockForm.type,
+        quantity: qty,
+        note: stockForm.note.trim(),
+      });
+      const refreshed = await fetchAllStockMovements();
+      persistMovements(refreshed);
+      closeStockModal();
+    } catch (err) {
+      setStockFormError(err instanceof Error ? err.message : 'Failed to save');
+    }
   };
 
   /* ---- Helpers ---- */
@@ -751,7 +776,9 @@ const Products: React.FC = () => {
                             >
                               <SquarePen size={22} strokeWidth={2.4} />
                             </button>
-                            {isAdmin && (
+                            {/* Soft-delete is allowed for everyone; restoring
+                                a deleted row is admin/superadmin only. */}
+                            {(!product.isDeleted || isAdmin) && (
                               <button
                                 className={`action-btn ${
                                   product.isDeleted ? 'restore' : 'delete'
@@ -1182,9 +1209,40 @@ const Products: React.FC = () => {
           categories={categories}
           actor={actor}
           onClose={() => setImportOpen(false)}
-          onImport={(newProducts) => {
-            persistProducts([...products, ...newProducts]);
+          onImport={async (newProducts) => {
+            // Push each parsed product through the BE so the xlsx is the
+            // source of truth. We do this serially to surface errors per row.
+            const failures: string[] = [];
+            for (const np of newProducts) {
+              try {
+                await createProductOnServer({
+                  name: np.name,
+                  barcode: np.barcode,
+                  mrp: np.mrp,
+                  categoryId: np.categoryId,
+                  beginningQuantity: np.beginningQuantity,
+                  lowQuantityAlert: np.lowQuantityAlert,
+                  retailPercentage: np.retailPercentage,
+                  shopPercentage: np.shopPercentage,
+                  wholesalePercentage: np.wholesalePercentage,
+                  customPercentage: np.customPercentage,
+                });
+              } catch (err) {
+                failures.push(
+                  `${np.name}: ${err instanceof Error ? err.message : 'failed'}`
+                );
+              }
+            }
+            const refreshed = await fetchProductsFromServer();
+            persistProducts(refreshed);
             setImportOpen(false);
+            if (failures.length > 0) {
+              alert(
+                `${newProducts.length - failures.length} added, ${failures.length} failed:\n` +
+                  failures.slice(0, 10).join('\n') +
+                  (failures.length > 10 ? `\n…and ${failures.length - 10} more` : '')
+              );
+            }
           }}
         />
       )}
@@ -1201,7 +1259,7 @@ interface ImportProductsModalProps {
   categories: Category[];
   actor: string;
   onClose: () => void;
-  onImport: (products: Product[]) => void;
+  onImport: (products: Product[]) => void | Promise<void>;
 }
 
 const ImportProductsModal: React.FC<ImportProductsModalProps> = ({

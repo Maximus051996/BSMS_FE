@@ -24,10 +24,12 @@ import {
   type MovementType,
 } from '../services/stockService';
 import {
+  fetchProductsFromServer,
   loadProducts,
   type Product,
 } from '../services/productsService';
 import {
+  fetchCategoriesFromServer,
   loadCategories,
   type Category,
 } from '../services/categoriesService';
@@ -72,19 +74,35 @@ const StockHistory: React.FC = () => {
   const [editState, setEditState] = useState<EditState | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
 
+  // Initial load — prefer the BE so the FE shows what's persisted.
+  // The stock page is now read-only audit log; mutations happen via
+  // Products (manual IN/OUT) or Bills/Purchases (automatic).
   useEffect(() => {
     let alive = true;
-    Promise.all([loadStockMovements(), loadProducts(), loadCategories()])
-      .then(([m, p, c]) => {
+    Promise.all([fetchProductsFromServer(), fetchCategoriesFromServer()])
+      .then(([p, c]) => {
         if (!alive) return;
-        setMovements(m);
         setProducts(p);
         setCategories(c);
       })
-      .catch((e: unknown) => {
-        // eslint-disable-next-line no-console
-        console.error('Failed to load:', e);
+      .catch(() => {
+        if (!alive) return;
+        Promise.all([loadProducts(), loadCategories()])
+          .then(([p, c]) => {
+            if (!alive) return;
+            setProducts(p);
+            setCategories(c);
+          })
+          .catch((e: unknown) => {
+            // eslint-disable-next-line no-console
+            console.error('Failed to load reference data:', e);
+          });
       });
+    // load full movements list as well so the read-only cards stay populated
+    // when the user navigates back from another page.
+    loadStockMovements()
+      .then((m) => alive && setMovements(m))
+      .catch(() => {});
     return () => {
       alive = false;
     };
@@ -563,24 +581,9 @@ const StockHistory: React.FC = () => {
                               </td>
                               <td className="col-by">{m.createdBy}</td>
                               <td className="col-actions">
-                                <div className="row-actions">
-                                  <button
-                                    className="action-btn edit"
-                                    title="Edit"
-                                    onClick={() => openEdit(m)}
-                                  >
-                                    <SquarePen size={22} strokeWidth={2.4} />
-                                  </button>
-                                  {isAdmin && (
-                                    <button
-                                      className="action-btn delete"
-                                      title="Delete"
-                                      onClick={() => handleDelete(m)}
-                                    >
-                                      <Trash size={22} strokeWidth={2.4} />
-                                    </button>
-                                  )}
-                                </div>
+                                <span className="muted small" title="Stock history is an audit log. Mutations happen via Products / Bills / Purchases.">
+                                  —
+                                </span>
                               </td>
                             </tr>
                           ))}

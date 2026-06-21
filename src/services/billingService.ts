@@ -1,5 +1,15 @@
-import * as XLSX from 'xlsx';
-import { apiUrl } from './apiClient';
+/**
+ * Billing service — server-only.
+ *
+ * No localStorage cache. Bills are created and listed against the BE.
+ * The xlsx file is the single source of truth.
+ */
+import {
+  apiRequest,
+  fetchPage,
+  type Page,
+  type PageQueryParams,
+} from './apiClient';
 
 export type PriceTier = 'retail' | 'shop' | 'wholesale' | 'custom';
 export type PaymentMode = 'CASH' | 'UPI' | 'MIXED';
@@ -9,10 +19,9 @@ export interface BillLineItem {
   productId: string;
   productName: string;
   barcode: string;
-  mrp: number;          // locked, comes from master
-  percentage: number;   // editable
-  quantity: number;     // editable
-  // computed (stored for audit / no recompute on read):
+  mrp: number;
+  percentage: number;
+  quantity: number;
   discountAmount: number;
   finalPrice: number;
   lineTotal: number;
@@ -21,7 +30,9 @@ export interface BillLineItem {
 export interface Bill {
   id: string;
   billNumber: string;
-  date: string; // ISO timestamp
+  date: string;
+  /** Foreign key to the Customer record. Empty for walk-in bills. */
+  customerId: string;
   customerName: string;
   customerMobile: string;
   isWalkIn: boolean;
@@ -29,7 +40,7 @@ export interface Bill {
   paymentMode: PaymentMode;
   status: BillStatus;
   items: BillLineItem[];
-  subtotal: number;       // sum of (mrp * qty)
+  subtotal: number;
   totalQuantity: number;
   totalDiscount: number;
   tax: number;
@@ -45,167 +56,98 @@ export interface Bill {
   cancelReason: string;
 }
 
-const STORAGE_KEY = 'bsms_bills_v2';
 const COUNTER_KEY = 'bsms_bill_counter_v1';
-const SEED_URL = '/data/bills.xlsx';
-const LEGACY_KEY = 'bsms_bills_v1';
 
-// One-time cleanup of legacy storage to avoid normalize errors with old shape
-try {
-  if (typeof localStorage !== 'undefined' && localStorage.getItem(LEGACY_KEY)) {
-    localStorage.removeItem(LEGACY_KEY);
-  }
-} catch {
-  /* ignore */
-}
+/* ─────────────── Reads ─────────────── */
 
-export const BILL_HEADERS = [
-  'id',
-  'billNumber',
-  'date',
-  'customerName',
-  'customerMobile',
-  'isWalkIn',
-  'priceTier',
-  'paymentMode',
-  'status',
-  'subtotal',
-  'totalQuantity',
-  'totalDiscount',
-  'tax',
-  'grandTotal',
-  'paidAmount',
-  'balance',
-  'itemsJson',
-  'createdBy',
-  'createdAt',
-  'lastEditedAt',
-  'lastEditedBy',
-  'cancelledAt',
-  'cancelledBy',
-  'cancelReason',
-] as const;
-
-function toNumber(value: unknown, fallback = 0): number {
-  if (typeof value === 'number') return Number.isFinite(value) ? value : fallback;
-  const n = Number(String(value ?? '').trim());
-  return Number.isFinite(n) ? n : fallback;
-}
-
-function toBool(value: unknown): boolean {
-  if (typeof value === 'boolean') return value;
-  return String(value ?? '').toLowerCase() === 'true';
-}
-
-function normalize(row: Record<string, unknown>, index: number): Bill {
-  let items: BillLineItem[] = [];
-  try {
-    const raw = row.itemsJson;
-    if (typeof raw === 'string' && raw.trim()) {
-      items = JSON.parse(raw);
-    } else if (Array.isArray(row.items)) {
-      items = row.items as BillLineItem[];
-    }
-  } catch {
-    items = [];
-  }
-
-  const tierRaw = String(row.priceTier ?? 'retail').toLowerCase();
-  const priceTier: PriceTier =
-    tierRaw === 'shop' || tierRaw === 'wholesale' || tierRaw === 'custom'
-      ? (tierRaw as PriceTier)
-      : 'retail';
-
-  const payRaw = String(row.paymentMode ?? 'CASH').toUpperCase();
-  const paymentMode: PaymentMode =
-    payRaw === 'UPI' || payRaw === 'MIXED'
-      ? (payRaw as PaymentMode)
-      : 'CASH';
-
-  const statusRaw = String(row.status ?? 'COMPLETED').toUpperCase();
-  const status: BillStatus =
-    statusRaw === 'CANCELLED' || statusRaw === 'RETURNED'
-      ? (statusRaw as BillStatus)
-      : 'COMPLETED';
-
-  const grandTotal = toNumber(row.grandTotal, 0);
-  const paidAmount = toNumber(row.paidAmount, grandTotal);
-
-  return {
-    id: String(row.id ?? `bill_${Date.now()}_${index}`),
-    billNumber: String(row.billNumber ?? `INV-${Date.now()}`),
-    date: String(row.date ?? new Date().toISOString()),
-    customerName: String(row.customerName ?? '').trim(),
-    customerMobile: String(row.customerMobile ?? '').trim(),
-    isWalkIn: toBool(row.isWalkIn),
-    priceTier,
-    paymentMode,
-    status,
-    items,
-    subtotal: toNumber(row.subtotal, 0),
-    totalQuantity: toNumber(row.totalQuantity, 0),
-    totalDiscount: toNumber(row.totalDiscount, 0),
-    tax: toNumber(row.tax, 0),
-    grandTotal,
-    paidAmount,
-    balance: toNumber(row.balance, paidAmount - grandTotal),
-    createdBy: String(row.createdBy ?? 'system'),
-    createdAt: String(row.createdAt ?? new Date().toISOString()),
-    lastEditedAt: String(row.lastEditedAt ?? ''),
-    lastEditedBy: String(row.lastEditedBy ?? ''),
-    cancelledAt: String(row.cancelledAt ?? ''),
-    cancelledBy: String(row.cancelledBy ?? ''),
-    cancelReason: String(row.cancelReason ?? ''),
-  };
-}
-
-function readStorage(): Bill[] | null {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as unknown[];
-    if (!Array.isArray(parsed)) return null;
-    return parsed.map((row, idx) => normalize(row as Record<string, unknown>, idx));
-  } catch {
-    return null;
-  }
-}
-
-function writeStorage(items: Bill[]): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
-}
-
+/** Hits the BE; no localStorage. Returns at most 500 rows for legacy screens. */
 export async function loadBills(): Promise<Bill[]> {
-  const cached = readStorage();
-  if (cached) return cached;
+  const page = await fetchBillsPage({ page: 1, limit: 500 });
+  return page.items;
+}
 
-  try {
-    const res = await fetch(apiUrl(SEED_URL));
-    if (!res.ok) {
-      writeStorage([]);
-      return [];
+/** @deprecated No-op. BE owns persistence. */
+export function saveBills(_items: Bill[]): void {
+  /* no-op */
+}
+
+export interface BillsPageQuery extends PageQueryParams {
+  status?: BillStatus;
+  paymentMode?: PaymentMode;
+  /** Inclusive lower bound for grandTotal (₹). */
+  minAmount?: number;
+  /** Inclusive upper bound for grandTotal (₹). */
+  maxAmount?: number;
+}
+
+export async function fetchBillsPage(
+  query: BillsPageQuery = {}
+): Promise<Page<Bill>> {
+  return fetchPage<Bill>('/api/bills', query);
+}
+
+/* ─────────────── Writes ─────────────── */
+
+export interface BillCreateInput {
+  billNumber: string;
+  date: string;
+  customerName: string;
+  customerMobile: string;
+  isWalkIn: boolean;
+  priceTier: PriceTier;
+  paymentMode: PaymentMode;
+  status?: BillStatus;
+  items: BillLineItem[];
+  subtotal: number;
+  totalQuantity: number;
+  totalDiscount: number;
+  tax: number;
+  grandTotal: number;
+  paidAmount: number;
+  balance: number;
+}
+
+export async function createBillOnServer(input: BillCreateInput): Promise<Bill> {
+  const res = await apiRequest<{ item: Bill }>('/api/bills', {
+    method: 'POST',
+    json: input,
+  });
+  return res.item;
+}
+
+export async function updateBillOnServer(
+  id: string,
+  input: BillCreateInput
+): Promise<Bill> {
+  const res = await apiRequest<{ item: Bill }>(
+    `/api/bills/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      json: input,
     }
-    const buf = await res.arrayBuffer();
-    const wb = XLSX.read(buf, { type: 'array' });
-    const sheetName = wb.SheetNames[0];
-    const sheet = wb.Sheets[sheetName];
-    const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
-      defval: '',
-    });
-    const items = rows.map((row, idx) => normalize(row, idx));
-    writeStorage(items);
-    return items;
-  } catch {
-    writeStorage([]);
-    return [];
-  }
+  );
+  return res.item;
 }
 
-export function saveBills(items: Bill[]): void {
-  writeStorage(items);
+export async function cancelBillOnServer(id: string, reason: string): Promise<void> {
+  await apiRequest<{ ok: true }>(
+    `/api/bills/${encodeURIComponent(id)}/cancel`,
+    {
+      method: 'POST',
+      json: { reason },
+    }
+  );
 }
 
-/* ───────────── Calculation helpers ───────────── */
+export async function hardDeleteBillsOnServer(ids: string[]): Promise<number> {
+  const res = await apiRequest<{ deleted: number }>('/api/bills/hard-delete', {
+    method: 'POST',
+    json: { ids },
+  });
+  return res.deleted;
+}
+
+/* ─────────────── Calculation helpers (pure, no I/O) ─────────────── */
 
 export function computeLine(
   mrp: number,
@@ -250,12 +192,41 @@ export function computeBillTotals(items: BillLineItem[]): {
   };
 }
 
+/* ─────────────── Outstanding helpers ─────────────── */
+
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
-/* ───────────── Bill numbering ───────────── */
+/**
+ * Compute outstanding for a bill.
+ *
+ * The bill row carries `paidAmount` and `balance` from before the cash-flow
+ * feature shipped — `balance = paidAmount - grandTotal` (positive = change
+ * given back, negative = customer still owes us). For the new outstanding
+ * concept we want a clamp-to-zero number that means "still owed".
+ */
+export function billOutstanding(bill: Pick<Bill, 'grandTotal' | 'paidAmount' | 'status'>): number {
+  if (bill.status === 'CANCELLED') return 0;
+  const owed = bill.grandTotal - bill.paidAmount;
+  return owed > 0 ? Math.round(owed * 100) / 100 : 0;
+}
 
+/** Convenience flag used by the Transactions table to badge unpaid bills. */
+export function isBillFullyPaid(
+  bill: Pick<Bill, 'grandTotal' | 'paidAmount' | 'status'>
+): boolean {
+  return billOutstanding(bill) <= 0;
+}
+
+/* ─────────────── Bill numbering (counter is local — daily reset) ─────────────── */
+
+/**
+ * Generate the next bill number for today. The counter is per-browser; if
+ * two cashiers happen to issue the same number the BE rejects the second
+ * with 409 and the FE retries with the next value. That's fine for the
+ * single-shop scale we target.
+ */
 export function nextBillNumber(): string {
   const today = new Date();
   const yyyy = today.getFullYear();
@@ -273,6 +244,9 @@ export function nextBillNumber(): string {
   } catch {
     counter = 1;
   }
+  // The counter persists in localStorage by design — it's not data, it's
+  // a sequence number. Without it, two bills issued in the same day from
+  // the same browser would collide.
   localStorage.setItem(
     COUNTER_KEY,
     JSON.stringify({ date: datePart, counter })
@@ -280,7 +254,7 @@ export function nextBillNumber(): string {
   return `INV-${datePart}-${String(counter).padStart(4, '0')}`;
 }
 
-/* ───────────── Pricing tier helpers ───────────── */
+/* ─────────────── Constants for the UI ─────────────── */
 
 export const PRICE_TIERS: { value: PriceTier; label: string }[] = [
   { value: 'retail', label: 'Retail' },
@@ -306,57 +280,11 @@ export function getTierPercentage(
 ): number {
   let raw: number;
   switch (tier) {
-    case 'shop':
-      raw = product.shopPercentage;
-      break;
-    case 'wholesale':
-      raw = product.wholesalePercentage;
-      break;
-    case 'custom':
-      raw = product.customPercentage;
-      break;
+    case 'shop': raw = product.shopPercentage; break;
+    case 'wholesale': raw = product.wholesalePercentage; break;
+    case 'custom': raw = product.customPercentage; break;
     case 'retail':
-    default:
-      raw = product.retailPercentage;
-      break;
+    default: raw = product.retailPercentage; break;
   }
   return Number.isFinite(raw) ? Number(raw) : 0;
-}
-
-
-/* ───────────── Server-side pagination ─────────────
-   Use these for the Transactions / Reports screens once the backend is
-   reachable. They return one page at a time so the browser never holds
-   more than `limit` bills in memory.
-
-   NOTE: loadBills() above remains the legacy localStorage-cached flow.
-   Pages call fetchBillsPage() and ignore localStorage entirely. */
-
-import {
-  fetchPage,
-  type Page,
-  type PageQueryParams,
-} from './apiClient';
-
-export interface BillsPageQuery extends PageQueryParams {
-  status?: 'COMPLETED' | 'CANCELLED' | 'RETURNED';
-  paymentMode?: 'CASH' | 'UPI' | 'MIXED';
-}
-
-/**
- * GET /api/bills paginated.
- * Pass `from` / `to` as ISO strings, `q` for free-text, plus standard
- * page/limit/sort/order. Throws ApiError on any failure.
- */
-export async function fetchBillsPage(
-  query: BillsPageQuery = {}
-): Promise<Page<Bill>> {
-  const raw = await fetchPage<Record<string, unknown>>(
-    '/api/bills',
-    query
-  );
-  return {
-    ...raw,
-    items: raw.items.map((row, idx) => normalize(row, idx)),
-  };
 }

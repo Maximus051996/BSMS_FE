@@ -23,6 +23,7 @@ import {
   Phone,
   Wallet,
   UserCheck,
+  AlertCircle,
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { useDebounce } from '../hooks/useDebounce';
@@ -44,6 +45,7 @@ import {
   computeLine,
   computeBillTotals,
   nextBillNumber,
+  createBillOnServer,
   PRICE_TIERS,
   PAYMENT_MODES,
   getTierPercentage,
@@ -377,18 +379,45 @@ const Billing: React.FC = () => {
   /* ───────── Totals ───────── */
   const totals = useMemo(() => computeBillTotals(cart), [cart]);
 
+  /* ───────── Stock validation ─────────
+     Walk every cart line and confirm there's enough on-hand stock. Returns
+     the first offending line so the UI can highlight it. The BE re-checks
+     this atomically when the bill is created — this is just user-facing
+     friction so they don't even try to submit a doomed bill. */
+  const stockShortage = useMemo<{ productId: string; productName: string; available: number; requested: number } | null>(() => {
+    for (const line of cart) {
+      const product = products.find((p) => p.id === line.productId);
+      if (!product) {
+        return { productId: line.productId, productName: line.productName, available: 0, requested: line.quantity };
+      }
+      const onHand = computeAvailableQuantity(
+        product,
+        movements.filter((m) => m.productId === line.productId)
+      );
+      if (line.quantity > onHand) {
+        return {
+          productId: line.productId,
+          productName: line.productName,
+          available: onHand,
+          requested: line.quantity,
+        };
+      }
+    }
+    return null;
+  }, [cart, products, movements]);
+
   /* ───────── Checkout ───────── */
 
   const canCheckout =
     cart.length > 0 &&
     (isWalkIn || customerName.trim().length > 0) &&
-    !saving;
+    !saving &&
+    !stockShortage;
 
   const handleCheckout = async () => {
     if (!canCheckout) return;
     setSaving(true);
 
-    const now = new Date().toISOString();
     const items: BillLineItem[] = cart.map((c) => ({
       productId: c.productId,
       productName: c.productName,
@@ -408,81 +437,50 @@ const Billing: React.FC = () => {
 
     const finalCustomerName = isWalkIn ? 'Walk-in Customer' : customerName.trim();
 
-    const bill: Bill = {
-      id: `bill_${Date.now()}`,
-      billNumber: nextBillNumber(),
-      date: now,
-      customerName: finalCustomerName,
-      customerMobile: customerMobile.trim(),
-      isWalkIn,
-      priceTier,
-      paymentMode,
-      status: 'COMPLETED',
-      items,
-      ...totals,
-      tax: 0,
-      paidAmount: numPaid,
-      balance: numPaid - totals.grandTotal,
-      createdBy: actor,
-      createdAt: now,
-      lastEditedAt: '',
-      lastEditedBy: '',
-      cancelledAt: '',
-      cancelledBy: '',
-      cancelReason: '',
-    };
-
-    // 1) Generate stock OUT movements
-    const newMovements: StockMovement[] = [];
-    const productMap = new Map(products.map((p) => [p.id, p]));
-
-    for (const line of items) {
-      const product = productMap.get(line.productId);
-      if (!product) continue;
-      // Recompute fresh balanceAfter for this product:
-      const productMoves = [...movements, ...newMovements].filter(
-        (m) => m.productId === line.productId
-      );
-      const onHand = computeAvailableQuantity(product, productMoves);
-      const balanceAfter = onHand - line.quantity;
-
-      newMovements.push({
-        id: `mov_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        date: now,
-        productId: product.id,
-        productName: product.name,
-        type: 'OUT',
-        quantity: line.quantity,
-        balanceAfter,
-        note: `Bill ${bill.billNumber}${finalCustomerName ? ` · ${finalCustomerName}` : ''}`,
-        createdBy: actor,
-        createdAt: now,
-      });
-    }
-
-    const updatedMovements = [...movements, ...newMovements];
-    const updatedBills = [bill, ...bills];
-
-    setMovements(updatedMovements);
-    setBills(updatedBills);
-    saveStockMovements(updatedMovements);
-    saveBills(updatedBills);
-
-    // 2) Persist on backend (best-effort, do not block UX)
     try {
-      await Promise.all([
-        writeBillsToSeedExcel(updatedBills),
-        writeStockMovementsToSeedExcel(updatedMovements),
-        writeProductsToSeedExcel(products), // products table unchanged but kept consistent
-      ]);
+      // The BE creates the bill AND the stock OUT movements atomically inside
+      // the xlsx mutex. We never write to /data/*.xlsx from the FE anymore —
+      // the legacy excelService calls were the cause of stale cache vs file.
+      const bill = await createBillOnServer({
+        billNumber: nextBillNumber(),
+        date: new Date().toISOString(),
+        customerName: finalCustomerName,
+        customerMobile: customerMobile.trim(),
+        isWalkIn,
+        priceTier,
+        paymentMode,
+        status: 'COMPLETED',
+        items,
+        ...totals,
+        tax: 0,
+        paidAmount: numPaid,
+        balance: numPaid - totals.grandTotal,
+      });
+
+      // Refresh local caches so other pages see the new state.
+      const updatedBills = [bill, ...bills];
+      setBills(updatedBills);
+      saveBills(updatedBills);
+
+      // Pull fresh stock movements (BE wrote OUT entries during create).
+      try {
+        const fresh = await (await import('../services/stockService')).fetchAllStockMovements();
+        setMovements(fresh);
+        saveStockMovements(fresh);
+      } catch {
+        /* ignore — local cache will refresh on next page load */
+      }
+
+      setCompletedBill(bill);
+      setShowPrinterDialog(true);
+      setCart([]);
     } catch (err) {
       // eslint-disable-next-line no-console
-      console.warn('Backend export failed (saved locally):', err);
+      console.error('Checkout failed:', err);
+      alert(err instanceof Error ? err.message : 'Checkout failed');
+      setSaving(false);
+      return;
     }
-
-    setCompletedBill(bill);
-    setShowPrinterDialog(true);
-    setCart([]);
     setSaving(false);
     // do not clear customer name yet — invoice modal still shows it
   };
@@ -786,7 +784,25 @@ const Billing: React.FC = () => {
                                   min={1}
                                   value={line.quantity}
                                   onChange={(e) => {
-                                    const v = Math.max(1, Number(e.target.value) || 1);
+                                    // Cap at on-hand stock (running balance
+                                    // for that product, NOT counting this
+                                    // line itself — `remaining` already does).
+                                    const product = products.find(
+                                      (p) => p.id === line.productId
+                                    );
+                                    const max = product
+                                      ? computeAvailableQuantity(
+                                          product,
+                                          movements.filter(
+                                            (m) => m.productId === line.productId
+                                          )
+                                        )
+                                      : 0;
+                                    const requested = Math.max(
+                                      1,
+                                      Number(e.target.value) || 1
+                                    );
+                                    const v = Math.min(requested, Math.max(1, max));
                                     updateLine(line.uid, { quantity: v });
                                   }}
                                 />
@@ -950,6 +966,18 @@ const Billing: React.FC = () => {
                   </div>
                 )}
               </div>
+
+              {stockShortage && (
+                <div className="checkout-stock-warning" role="alert">
+                  <AlertCircle size={16} />
+                  <div>
+                    <strong>{stockShortage.productName}</strong>: only{' '}
+                    <strong>{stockShortage.available}</strong> in stock,
+                    but <strong>{stockShortage.requested}</strong> requested.
+                    Adjust the cart line to continue.
+                  </div>
+                </div>
+              )}
 
               <button
                 type="button"

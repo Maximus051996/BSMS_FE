@@ -7,6 +7,10 @@ import {
   ReceiptText,
   BarChart3,
   Sparkles,
+  Truck,
+  ShoppingCart,
+  Wallet,
+  Users,
 } from "lucide-react";
 import { useAuth } from "../hooks/useAuth";
 import "../styles/sidebar.css";
@@ -127,6 +131,32 @@ const Sidebar: React.FC = () => {
 
           <button
             type="button"
+            className={`sidebar-menu-item ${
+              isActive("/dealers") ? "active" : ""
+            }`}
+            onClick={() => navigate("/dealers")}
+          >
+            <div className="sidebar-item-content">
+              <Truck size={20} />
+              <span>Dealers</span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            className={`sidebar-menu-item ${
+              isActive("/purchases") || location.pathname.startsWith("/purchases/") ? "active" : ""
+            }`}
+            onClick={() => navigate("/purchases")}
+          >
+            <div className="sidebar-item-content">
+              <ShoppingCart size={20} />
+              <span>Purchases</span>
+            </div>
+          </button>
+
+          <button
+            type="button"
             className={`sidebar-menu-item sidebar-billing ${
               isActive("/billing") ? "active" : ""
             }`}
@@ -150,6 +180,36 @@ const Sidebar: React.FC = () => {
               <span>Transactions</span>
             </div>
           </button>
+
+          {isAdmin && (
+            <button
+              type="button"
+              className={`sidebar-menu-item ${
+                isActive("/cash-flow") ? "active" : ""
+              }`}
+              onClick={() => navigate("/cash-flow")}
+            >
+              <div className="sidebar-item-content">
+                <Wallet size={20} />
+                <span>Cash Flow</span>
+              </div>
+            </button>
+          )}
+
+          {isAdmin && (
+            <button
+              type="button"
+              className={`sidebar-menu-item ${
+                isActive("/customers") ? "active" : ""
+              }`}
+              onClick={() => navigate("/customers")}
+            >
+              <div className="sidebar-item-content">
+                <Users size={20} />
+                <span>Customers</span>
+              </div>
+            </button>
+          )}
         </div>
       </div>
     </aside>
